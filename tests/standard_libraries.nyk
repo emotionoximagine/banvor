@@ -1,0 +1,102 @@
+-- The core libraries are one table each, whether reached as a global or
+-- through require, and strings index the string library.
+
+assert(require("@neyuki/math") == math, "math is shared")
+assert(require("@neyuki/string") == string, "string is shared")
+assert(require("table") == table, "bare names resolve too")
+assert(table.isfrozen(math) and table.isfrozen(string), "libraries are frozen")
+
+-- math keeps integers exact
+assert(math.floor(2.5) == 2 and typeof(math.floor(2.5)) == "bigint", "floor returns an integer")
+assert(math.ceil(-0.5) == 0, "ceil")
+assert(math.round(2.5) == 3, "round")
+assert(math.trunc(-2.7) == -2, "trunc")
+assert(math.max(3, 9, 4) == 9 and typeof(math.max(3, 9, 4)) == "bigint", "max keeps integers")
+assert(math.max({ 1, 7, 2 }) == 7, "max accepts an array")
+assert(math.min(2, 0.5) == 0.5, "min mixes integers and floats")
+assert(math.abs(-2 ^ 70) == 2 ^ 70, "abs on a bigint")
+assert(math.sign(-3) == -1 and math.sign(0) == 0, "sign")
+assert(math.clamp(15, 0, 10) == 10, "clamp")
+assert(math.log(8, 2) == 3, "log with a base")
+assert(math.isnan(0 / 0) and not math.isnan(1), "isnan")
+math.randomseed(42)
+local first = math.random(1, 1000000)
+math.randomseed(42)
+assert(math.random(1, 1000000) == first, "randomseed makes random repeatable")
+math.randomseed()
+
+-- string methods and patterns
+local s = "Hello, World"
+assert(s:upper() == "HELLO, WORLD", "method call on a string")
+assert(s:len() == 12 and #s == 12, "len")
+assert(("ab"):rep(3, "-") == "ab-ab-ab", "rep with separator")
+local replaced, count = s:gsub("o", "0")
+assert(replaced == "Hell0, W0rld" and count == 2, "gsub with a string")
+assert(("hello world"):gsub("(%w+)", "<%1>") == "<hello> <world>", "gsub captures")
+assert(("a b c"):gsub("%w", { a = "1", c = "3" }) == "1 b 3", "gsub with a table")
+assert(("abc"):gsub("%w", function(c) return c:upper() end) == "ABC", "gsub with a function")
+assert(("abc"):gsub("", "-") == "-a-b-c-", "gsub with an empty match")
+assert(("aaa"):gsub("a", "b", 2) == "bba", "gsub with a limit")
+local words = {}
+for word in ("one two  three"):gmatch("%a+") do
+    words[#words + 1] = word
+end
+assert(#words == 3 and words[3] == "three", "gmatch in a for loop")
+local pairs = {}
+for k, v in ("a=1, b=2"):gmatch("(%w+)=(%w+)") do
+    pairs[k] = v
+end
+assert(pairs.a == "1" and pairs.b == "2", "gmatch with captures")
+local next_word = ("x y"):gmatch("%a")
+assert(next_word() == "x" and next_word() == "y" and next_word() == nil, "gmatch called directly")
+assert(("  padded \n"):trim() == "padded", "trim")
+assert(("xxhixx"):trim("x") == "hi", "trim with characters")
+assert(("  a "):ltrim() == "a " and ("  a "):rtrim() == "  a", "ltrim and rtrim")
+assert(("neyuki"):startswith("ney") and ("neyuki"):endswith("uki"), "startswith and endswith")
+
+-- table
+local t = { 1, 2, 3 }
+table.insert(t, 2, 9)
+assert(table.concat(t, ",") == "1,9,2,3", "insert at a position")
+assert(table.remove(t, 1) == 1 and table.concat(t, ",") == "9,2,3", "remove at a position")
+local mixed = { 10, 2.5, 3, -1 }
+table.sort(mixed)
+assert(table.concat(mixed, ",") == "-1,2.5,3,10", "default sort compares numbers")
+local ok, err = try(table.sort, { 1, "a" })
+assert(not ok and string.find(err, "compare") != nil, "sorting mixed types is an error")
+assert(table.length({ 1, 2, x = 3 }) == 3, "length counts named keys")
+assert(table.find({ "a", "b" }, "b") == 2, "find")
+assert(#table.create(3, 0) == 3, "create")
+local frozen = table.freeze({})
+local okf = try(function() frozen.x = 1 end)
+assert(not okf, "frozen tables reject writes")
+
+-- os.sleep blocks for the given seconds
+local before = os.clock()
+os.sleep(0.02)
+assert(os.clock() - before >= 0.015, "sleep waits")
+assert(not try(function() os.sleep(-1) end), "sleep rejects negative durations")
+assert(not try(function() os.exit("x") end), "exit takes a boolean or an integer")
+
+-- os.date formats times and os.time reads date tables back
+assert(os.date("!%Y-%m-%dT%H:%M:%SZ", 0) == "1970-01-01T00:00:00Z", "UTC formatting")
+assert(os.date("!%c", 0) == "Thu Jan  1 00:00:00 1970", "%c uses the C locale layout")
+local fields = os.date("!*t", 86400 * 365)
+assert(fields.year == 1971 and fields.month == 1 and fields.day == 1 and fields.wday == 6 and fields.yday == 1, "date tables")
+local now = os.time()
+assert(os.time(os.date("*t", now)) == now, "time and date round-trip in local time")
+assert(os.time({ year = 2024, month = 13, day = 1 }) == os.time({ year = 2025, month = 1, day = 1 }), "fields carry over")
+assert(not try(os.date, "%K"), "unknown format codes are errors")
+assert(not try(os.time, { year = 2024 }), "date tables need a month and day")
+
+-- os.run waits for a program and captures its output
+local echoed = os.run("echo hello")
+assert(echoed.ok and echoed.code == 0 and string.trim(echoed.stdout) == "hello", "run through the shell")
+local failed = os.run("exit 3")
+assert(not failed.ok and failed.code == 3, "exit codes come back")
+local sorted = os.run("sort", { stdin = "b\r\na\r\n" })
+assert(string.sub(string.trim(sorted.stdout), 1, 1) == "a", "stdin is fed to the program")
+assert(not try(os.run, { "neyuki-no-such-program" }), "a missing program is an error")
+assert(not try(os.run, {}), "an empty command is an error")
+
+print("[pass] standard libraries")

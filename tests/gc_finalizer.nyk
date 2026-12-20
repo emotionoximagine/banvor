@@ -1,0 +1,101 @@
+-- Finalizer tests. Garbage is created inside a `pcall`ed maker so the
+-- callee frame (with all its registers and call windows) is truncated on
+-- return: without this, stale stack slots keep objects alive for an
+-- unpredictable time, and collection is not deterministic.
+
+local log = {}
+
+local function make_fin(tag)
+    local t = {}
+    local mt = {}
+    mt.__gc = function(x)
+        log[#log + 1] = "finalized:" .. tostring(x.tag)
+    end
+    setmetatable(t, mt)
+    t.tag = tag
+end
+
+pcall(make_fin, "A")
+collectgarbage("collect")
+assert(#log == 1)
+assert(log[1] == "finalized:A")
+
+-- Cyclic pair with a finalizer must still terminate.
+local cyc_log = {}
+
+local function make_cyc()
+    local a = {}
+    local b = {}
+    a.other = b
+    b.other = a
+    local cmt = {}
+    cmt.__gc = function(x)
+        cyc_log[#cyc_log + 1] = "cyc"
+    end
+    setmetatable(a, cmt)
+end
+
+pcall(make_cyc)
+collectgarbage("collect")
+assert(#cyc_log == 1)
+
+-- Resurrection: a finalizer that stores its table keeps it alive,
+-- with contents intact, and is never finalized twice.
+global resurrected = nil
+
+local function make_res()
+    local r = { val = 7 }
+    local rmt = {}
+    rmt.__gc = function(x)
+        resurrected = x
+    end
+    setmetatable(r, rmt)
+end
+
+pcall(make_res)
+collectgarbage("collect")
+assert(resurrected ~= nil)
+assert(resurrected.val == 7)
+collectgarbage("collect")
+assert(resurrected.val == 7)
+
+-- Resurrection keeps what the table leads to, not just the table itself.
+global resurrected_parent = nil
+
+local function make_res_child()
+    local p = { child = { v = 1 } }
+    setmetatable(p, {
+        __gc = function(x)
+            resurrected_parent = x
+        end,
+    })
+end
+
+pcall(make_res_child)
+collectgarbage("collect")
+assert(resurrected_parent ~= nil)
+assert(resurrected_parent.child.v == 1)
+
+-- A finalizer can revive a closure it captured: the closure keeps its own
+-- upvalues and the tables they hold.
+global revived = nil
+
+local function make_revived()
+    local state = { n = 0 }
+    local cb = function()
+        state.n += 1
+        return state.n
+    end
+    setmetatable({}, {
+        __gc = function()
+            revived = cb
+        end,
+    })
+end
+
+pcall(make_revived)
+collectgarbage("collect")
+assert(revived ~= nil)
+assert(revived() == 1)
+collectgarbage("collect")
+assert(revived() == 2)

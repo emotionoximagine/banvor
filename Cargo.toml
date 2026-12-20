@@ -1,0 +1,168 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "neyuki"
+version = "0.15.0"
+edition = "2024"
+# The oldest toolchain CI checks (the `release-threaded` job runs the threaded
+# interpreter's tail-call checks on it). Set by `tiny_http_dh`, which needs
+# 1.98; our own code needs 1.88.
+rust-version = "1.98"
+description = "A small Lua-like scripting language implemented in Rust"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/neyuki-lang/neyuki"
+homepage = "https://neyuki.cc/"
+
+# The SDK for native extensions lives beside the runtime so the two change
+# together; both are default members, so plain `cargo test` / `clippy` (and
+# CI) cover it.
+[workspace]
+members = ["crates/neyuki-ext"]
+default-members = [".", "crates/neyuki-ext"]
+# The runtime of natively built scripts is a workspace of its own, built
+# with `panic = "abort"` (see crates/nyk_rt/Cargo.toml).
+exclude = ["crates/nyk_rt"]
+
+[lib]
+name = "neyuki"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neyuki"
+path = "src/main.rs"
+
+[features]
+default = ["threaded"]
+mimalloc = ["dep:mimalloc"]
+# Threaded tail-call interpreter, on by default so `cargo install` gets the
+# same interpreter as the release binaries. Only takes effect in optimized
+# builds without debug assertions on x86_64/aarch64 Linux and macOS (see
+# build.rs); elsewhere the loop interpreter runs. `--no-default-features`
+# turns it off.
+threaded = []
+
+[dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+rand = "0.10"
+# A maintained fork of `tiny_http` 0.12, kept under the original name. Upstream
+# drains an unread request body by allocating a buffer of the remaining
+# declared Content-Length, so a client claiming a huge body and hanging up
+# aborts the process; the fork reads it through a fixed-size buffer.
+tiny_http = { package = "tiny_http_dh", version = "0.12.2" }
+# TLS goes through the platform library (`native-tls`: SChannel, Secure
+# Transport, OpenSSL on Linux) so certificates come from the OS trust store.
+# schannel 0.1.28+ links Windows APIs with `raw-dylib`, which needs `dlltool`
+# on the windows-gnu toolchain; older versions use prebuilt import libraries.
+# `gzip` and `brotli` let it advertise and transparently decode compressed
+# responses (brotli through the pure-Rust `brotli-decompressor`).
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "brotli", "charset"] }
+# Not used directly: naming `flate2` with `zlib-rs` switches the deflate
+# backend that `ureq` uses for gzip responses from `miniz_oxide` to
+# `zlib-rs`, which decompresses noticeably faster and needs no C compiler or
+# CMake (unlike `zlib-ng`).
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+
+# `neyuki pkg` reads the registry's JSON answers with `serde_json` (already
+# in the tree through other crates); package archives are plain ustar +
+# gzip, written and read by src/pkg/tarball.rs on top of `flate2`.
+serde_json = "1"
+# `@neyuki/http` uses `memchr::memmem` (already in the dependency tree) for
+# single-pass SIMD boundary searches when parsing `multipart/form-data` bodies.
+memchr = "2"
+
+# `@neyuki/crypto` is built on the RustCrypto / dalek crates, which cover
+# every algorithm it exposes (including RSA key generation, bcrypt and
+# argon2, which `ring` lacks). These are all from the digest-0.11 /
+# rand_core-0.10 generation, which matches `rand` above. `rsa` 0.10 is the
+# first release with constant-time private-key operations (the Marvin attack,
+# RUSTSEC-2023-0071); PKCS#1 v1.5 padding is a feature it no longer turns on
+# by default, and `sign`/`verify` offer it.
+md-5 = "0.11"
+sha1 = { version = "0.11", features = ["oid"] }
+sha2 = "0.11"
+sha3 = "0.12"
+blake2 = "0.11"
+hmac = "0.13"
+pbkdf2 = "0.13"
+hkdf = "0.13"
+argon2 = "0.6"
+bcrypt = "0.16"
+aes-gcm = "0.11"
+chacha20poly1305 = "0.11"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+ed25519-dalek = { version = "3", features = ["rand_core", "pkcs8", "pem"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+pkcs8 = { version = "0.11", features = ["pem", "std"] }
+base64 = "0.22"
+subtle = "2"
+
+# `@neyuki/net` uses `native-tls` directly for TLS sockets, the same
+# platform library as `ureq` above.
+native-tls = "0.2"
+
+# (`@neyuki/toml` and `@neyuki/csv` are hand-written, like `json`.)
+# `@neyuki/yaml` parses YAML 1.2 streams with `saphyr-parser`, the pure-Rust
+# event parser from the saphyr suite, so src/vm/libs/yaml.rs constructs VM
+# tables directly with exact BigInt integers and strict alias-expansion caps.
+saphyr-parser = "0.4"
+
+# `os.date` formats times and reads the local time zone through the
+# operating system (the TZ variable and /etc/localtime, or the Windows API).
+jiff = "0.2"
+# `@neyuki/ffi` loads dynamic shared libraries and native Neyuki extensions.
+libloading = "0.8"
+
+# `neyuki build` sets the icon, version resource and subsystem of the Windows
+# executable it writes. `editpe` edits PE files on any host, so a Linux or
+# macOS machine can build a Windows app from a Windows runtime. `images` is
+# off: it pulls in the `image` crate only to resize icons, and `.png` icons
+# are wrapped into `.ico` files by `neyuki build` itself.
+editpe = { version = "0.2", default-features = false, features = ["std"] }
+
+# Opt-in global allocator for the `neyuki` binary (`--features mimalloc`).
+# The VM allocates many small, short-lived tables, strings and closures, the
+# workload mimalloc is built for; it needs a C compiler. Off by default until
+# `neyuki bench` numbers on each release platform justify turning it on.
+mimalloc = { version = "0.1", default-features = false, optional = true }
+
+[dev-dependencies]
+# The extension SDK, loaded in-process by src/vm/libs/ffi/sdk_tests.rs to
+# check it against the host side of the ABI.
+neyuki-ext = { version = "0.1", path = "crates/neyuki-ext" }
+
+[target.'cfg(windows)'.dependencies]
+schannel = ">=0.1.23, <0.1.28"
+# `os.protect` seals secrets with DPAPI (CryptProtectData) for the current
+# user. 0.59 is the generation that still links through import libraries,
+# for the same windows-gnu reason as `schannel` above. A built app also
+# shows an error that ends it in a message box, as it has no console.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging"] }
+
+# Elsewhere `os.protect` keeps a random AES-256-GCM key in the OS keychain:
+# Keychain Services on macOS, the Secret Service over D-Bus on Linux and the
+# BSDs. The D-Bus client is libdbus, built from source and linked statically
+# (`vendored`), so nothing is needed to build or run beyond a C compiler. It
+# replaced the async `zbus` client, which with its executor made the Linux
+# binary about 1.4 MB (13%) larger. The vendored libdbus C sources are
+# AFL-2.1 OR GPL-2.0-or-later (the `libdbus-sys` crate metadata only covers
+# its Rust bindings). `crypto-rust` rather than `crypto-openssl`: with `vendored` the
+# latter would also turn on `openssl/vendored` for `native-tls`.
+[target.'cfg(not(windows))'.dependencies]
+keyring = { version = "3.6", features = ["apple-native", "sync-secret-service", "vendored", "crypto-rust"] }
+
+# Debug builds still optimize dependencies: the crypto crates run 10-50x
+# slower unoptimized, enough that `hashPassword` and `pbkdf2` at their default
+# costs take seconds under `cargo run` and `cargo test`.
+[profile.dev.package."*"]
+opt-level = 3
+
+# Optimized for speed and small binary size. `panic = "abort"` is intentionally
+# omitted: the parser, the VM and the REPL keep `catch_unwind` as a last-resort
+# guard against interpreter bugs.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

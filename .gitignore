@@ -1,0 +1,6 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+/target
+Cargo.lock
+# opt-in marker for the live window checks in tests/ui.nyk
+/tests/ui.local
+/fuzz-artifacts/

@@ -1,0 +1,57 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# cargo-deny configuration, run in CI as `cargo deny check`.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Check every platform the release builds for, so Windows- and macOS-only
+# crates (schannel, security-framework, windows-*) are audited as well.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Unmaintained crates fail the check unless they are listed below; yanked
+# crates always do.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licenses compatible with distributing Neyuki under MIT OR Apache-2.0. Crates offered
+# under several licenses (e.g. `MIT OR LGPL-2.1-or-later`) pass as long as
+# one of them is listed here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "BSL-1.0",
+    "Unicode-3.0",
+    # webpki-root-certs: the Mozilla root store data.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions (windows-sys, rand_core, digest generations, ...) come
+# from the platform and crypto stacks moving at different speeds. Report them, but
+# don't fail on them.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
